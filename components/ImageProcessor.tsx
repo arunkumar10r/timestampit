@@ -15,6 +15,10 @@ function useWebProcessor(ref: React.ForwardedRef<ImageProcessorHandle>) {
     processImage: (base64: string, timestamp: string): Promise<string> => {
       return new Promise((resolve, reject) => {
         try {
+          if (!base64 || !base64.length) {
+            reject(new Error('Empty image data'));
+            return;
+          }
           const img = new window.Image();
           img.onload = () => {
             try {
@@ -199,24 +203,48 @@ const NativeImageProcessor = forwardRef<ImageProcessorHandle>((_, ref) => {
     isReady: () => readyRef.current,
     processImage: (base64: string, timestamp: string): Promise<string> => {
       return new Promise((resolve, reject) => {
-        if (resolveRef.current) {
-          rejectRef.current?.(new Error('Processor busy'));
-        }
-        resolveRef.current = resolve;
-        rejectRef.current = reject;
-
-        if (timeoutRef.current) clearTimeout(timeoutRef.current);
-        timeoutRef.current = setTimeout(() => {
+        try {
+          // Reject any previously pending promise to avoid stale references
           if (resolveRef.current) {
+            const prevReject = rejectRef.current;
             resolveRef.current = null;
             rejectRef.current = null;
-            reject(new Error('Processing timeout'));
+            try { prevReject?.(new Error('Processor busy')); } catch { /* ignore */ }
           }
-        }, 45000);
 
-        const safe = JSON.stringify(timestamp);
-        const code = `window.__processImage(${JSON.stringify(base64)},${safe});true;`;
-        webViewRef.current?.injectJavaScript(code);
+          if (!webViewRef.current) {
+            reject(new Error('WebView not available'));
+            return;
+          }
+
+          resolveRef.current = resolve;
+          rejectRef.current = reject;
+
+          if (timeoutRef.current) clearTimeout(timeoutRef.current);
+          // Capture the resolve reference at scheduling time to guard stale rejections
+          const capturedResolve = resolve;
+          timeoutRef.current = setTimeout(() => {
+            if (resolveRef.current === capturedResolve) {
+              resolveRef.current = null;
+              rejectRef.current = null;
+              reject(new Error('Processing timeout'));
+            }
+          }, 45000);
+
+          const safe = JSON.stringify(timestamp);
+          // Wrap the injected call in try/catch so JS errors post back as error messages
+          const code = `try{window.__processImage(${JSON.stringify(base64)},${safe});}catch(e){window.ReactNativeWebView&&window.ReactNativeWebView.postMessage(JSON.stringify({type:'error',message:String(e)}));}true;`;
+          try {
+            webViewRef.current.injectJavaScript(code);
+          } catch (injectErr) {
+            if (timeoutRef.current) clearTimeout(timeoutRef.current);
+            resolveRef.current = null;
+            rejectRef.current = null;
+            reject(new Error('Failed to inject JavaScript: ' + String(injectErr)));
+          }
+        } catch (e) {
+          reject(new Error(String(e)));
+        }
       });
     },
   }));
@@ -230,18 +258,23 @@ const NativeImageProcessor = forwardRef<ImageProcessorHandle>((_, ref) => {
         readyRef.current = true;
         return;
       }
-      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      // Clear timeout before settling the promise
+      if (timeoutRef.current) {
+        clearTimeout(timeoutRef.current);
+        timeoutRef.current = null;
+      }
       const res = resolveRef.current;
       const rej = rejectRef.current;
       resolveRef.current = null;
       rejectRef.current = null;
+      // Only settle if there is an active handler (guards against stale/duplicate messages)
       if (msg.type === 'result' && msg.data && res) {
-        res(msg.data);
+        try { res(msg.data); } catch { /* ignore resolver errors */ }
       } else if (msg.type === 'error' && rej) {
-        rej(new Error(msg.message ?? 'Unknown error'));
+        try { rej(new Error(msg.message ?? 'Unknown error')); } catch { /* ignore rejecter errors */ }
       }
     } catch {
-      // ignore parse errors
+      // ignore parse errors from unrelated WebView messages
     }
   };
 

@@ -83,10 +83,10 @@ export default function HomeScreen() {
   };
 
   const pickImages = useCallback(async () => {
-    const ok = await requestPickerPermission();
-    if (!ok) return;
-
     try {
+      const ok = await requestPickerPermission();
+      if (!ok) return;
+
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsMultipleSelection: true,
@@ -120,7 +120,7 @@ export default function HomeScreen() {
   const handlePasteLast = useCallback(
     (id: string) => {
       if (!lastTimestamp) return;
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       setImages(prev =>
         prev.map(img => (img.id === id ? { ...img, timestamp: lastTimestamp } : img)),
       );
@@ -148,7 +148,7 @@ export default function HomeScreen() {
   const handleAutoFill = useCallback(() => {
     const now = formatTimestamp(new Date());
     setImages(prev => prev.map(img => ({ ...img, timestamp: now })));
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
   }, []);
 
   const handleAutoIncrement = useCallback(() => {
@@ -159,7 +159,7 @@ export default function HomeScreen() {
         timestamp: addMinutesToTimestamp(base, i),
       })),
     );
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
   }, []);
 
   const handleApply = useCallback(async () => {
@@ -177,8 +177,16 @@ export default function HomeScreen() {
       return;
     }
 
-    const { status } = await MediaLibrary.requestPermissionsAsync();
-    if (status !== 'granted') {
+    let mediaStatus: string;
+    try {
+      const { status } = await MediaLibrary.requestPermissionsAsync();
+      mediaStatus = status;
+    } catch {
+      Alert.alert('Permission Error', 'Failed to request media library permission. Please try again.');
+      return;
+    }
+
+    if (mediaStatus !== 'granted') {
       Alert.alert('Permission Required', 'Please allow Timestampit to save photos to your library.');
       return;
     }
@@ -221,9 +229,14 @@ export default function HomeScreen() {
         const cacheBase = FileSystem.cacheDirectory ?? FileSystem.documentDirectory ?? '';
         const tempPath = `${cacheBase}ts_${i + 1}_${Date.now()}.jpg`;
 
-        await FileSystem.writeAsStringAsync(tempPath, base64Result, {
-          encoding: FileSystem.EncodingType.Base64,
-        });
+        try {
+          await FileSystem.writeAsStringAsync(tempPath, base64Result, {
+            encoding: FileSystem.EncodingType.Base64,
+          });
+        } catch {
+          setProgress((i + 1) / images.length);
+          continue;
+        }
 
         try {
           const asset = await MediaLibrary.createAssetAsync(tempPath);
@@ -248,7 +261,11 @@ export default function HomeScreen() {
         setProgress((i + 1) / images.length);
       }
 
-      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      try {
+        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      } catch {
+        // ignore haptics error
+      }
       setSuccessMsg(`✓ ${savedCount} photo${savedCount !== 1 ? 's' : ''} saved to "${albumName}"`);
       setImages([]);
     } catch {

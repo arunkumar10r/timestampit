@@ -31,7 +31,21 @@
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 200,
           "resizeMode": "contain",
-          "backgroundColor": "#ffffff"
+          "backgroundColor": "#121212"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Timestampit to access your photos to add timestamps."
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Allow Timestampit to save timestamped photos to your library.",
+          "savePhotosPermission": "Allow Timestampit to save timestamped photos.",
+          "isAccessMediaLocationEnabled": true
         }
       ]
     ],
